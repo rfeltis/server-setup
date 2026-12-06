@@ -26,13 +26,13 @@ Extra arguments go to `ansible-playbook`. For example, `./apply.sh --check --dif
 
 ## What it sets up
 
-- Command-line tools: fish, tmux, eza, btop, bat, fzf, zoxide, fastfetch, micro, ncdu, ffmpeg, mkvtoolnix, gocryptfs, and others
-- ZFS from Debian backports. If the `tank` pool isn't imported, the playbook imports it with `zpool import -f`. After an OS reinstall, the new system has a different host ID, so ZFS needs `-f` to take over the pool.
+- Command-line tools: fish, tmux, eza, btop, bat, fzf, zoxide, fastfetch, micro, ncdu, needrestart, ffmpeg, mkvtoolnix, gocryptfs, and others
+- ZFS from Debian backports, with ARC capped at 12 GiB (`/etc/modprobe.d/zfs.conf`) and `atime=off` on `tank`. If the `tank` pool isn't imported, the playbook imports it with `zpool import -f`. After an OS reinstall, the new system has a different host ID, so ZFS needs `-f` to take over the pool.
 - ZED alerts to Gotify (see below)
 - SMART disk alerts to Gotify (see below)
 - Docker from Docker's apt repository, with your user in the `docker` group. Docker only starts when the ZFS pool is mounted (see below).
 - Nightly container updates (see below)
-- Unattended upgrades for Debian, Debian security, and Docker packages. apt refreshes the package lists at 00:30 and installs upgrades at 01:00, and the server reboots at 06:00 when an update needs one. Kopia backs up every 12 hours, at 00:00 and 12:00 UTC, and the reboot time is set after the 12:00 UTC run (04:00 local in winter, 05:00 in summer). If you change Kopia's snapshot interval, check the reboot time still clears it. Change the times with `apt_update_time`, `apt_upgrade_time`, and `apt_reboot_time`.
+- Unattended upgrades for Debian, Debian security, and Docker packages, plus a morning Gotify check (`~/.local/bin/check-updates` at 07:00) if a reboot or upgradable package is still pending. apt refreshes the package lists at 00:30 and installs upgrades at 01:00, and the server reboots at 06:00 when an update needs one. Kopia backs up every 12 hours, at 00:00 and 12:00 UTC, and the reboot time is set after the 12:00 UTC run (04:00 local in winter, 05:00 in summer). If you change Kopia's snapshot interval, check the reboot time still clears it. Change the times with `apt_update_time`, `apt_upgrade_time`, and `apt_reboot_time`.
 - fish as your login shell, linked to `fish/config.fish` in this repo
 - fzf key bindings in bash, and mouse support in tmux
 

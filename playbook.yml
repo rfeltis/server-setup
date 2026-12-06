@@ -10,6 +10,8 @@
     release: "{{ ansible_distribution_release }}"
     zfs_pool: tank
     zfs_mountpoint: /mnt/data
+    # Cap ZFS ARC at 12 GiB (on a 31 GiB host) so containers stay in RAM instead of swapping.
+    zfs_arc_max_bytes: 12884901888
     secrets_file: /mnt/data/bootstrap/secrets.yml
     compose_projects:
       - /mnt/data
@@ -51,6 +53,7 @@
       - micro
       - mkvtoolnix
       - ncdu
+      - needrestart
       - pwgen
       - sqlite3
       - tmux
@@ -74,6 +77,11 @@
       ansible.builtin.systemd_service:
         name: zfs-zed
         state: restarted
+
+    - name: Update initramfs
+      become: true
+      ansible.builtin.command: update-initramfs -u
+      changed_when: true
 
     - name: Reload systemd
       become: true
@@ -110,13 +118,6 @@
       ignore_errors: true
 
   tasks:
-    - name: Remove the backports line from sources.list
-      become: true
-      ansible.builtin.lineinfile:
-        path: /etc/apt/sources.list
-        regexp: '^deb\s.*\s{{ release }}-backports\s'
-        state: absent
-
     - name: Add the backports repository
       become: true
       ansible.builtin.deb822_repository:
@@ -125,12 +126,6 @@
         uris: http://deb.debian.org/debian
         suites: "{{ release }}-backports"
         components: [main, contrib, non-free, non-free-firmware]
-
-    - name: Remove the old docker.list repository entry
-      become: true
-      ansible.builtin.file:
-        path: /etc/apt/sources.list.d/docker.list
-        state: absent
 
     - name: Add the Docker repository
       become: true
@@ -154,12 +149,6 @@
         name: "{{ packages }}"
         state: present
 
-    - name: Remove the hand-installed fzf in favor of the apt package
-      become: true
-      ansible.builtin.file:
-        path: /usr/local/bin/fzf
-        state: absent
-
     - name: Set up ZFS
       tags: zfs
       block:
@@ -175,6 +164,29 @@
           ansible.builtin.command: modprobe zfs
           changed_when: false
 
+        - name: Cap ZFS ARC size
+          become: true
+          ansible.builtin.copy:
+            dest: /etc/modprobe.d/zfs.conf
+            mode: "0644"
+            content: |
+              # Cap ARC so containers have headroom in RAM instead of swapping.
+              options zfs zfs_arc_max={{ zfs_arc_max_bytes }}
+          notify: Update initramfs
+
+        - name: Read current live ZFS ARC cap
+          ansible.builtin.slurp:
+            src: /sys/module/zfs/parameters/zfs_arc_max
+          register: current_arc_max
+          check_mode: false
+
+        - name: Apply ZFS ARC cap immediately
+          become: true
+          ansible.builtin.shell:
+            cmd: "printf '%s\\n' '{{ zfs_arc_max_bytes }}' > /sys/module/zfs/parameters/zfs_arc_max"
+          when: (current_arc_max.content | b64decode | trim) != (zfs_arc_max_bytes | string)
+          changed_when: true
+
         - name: Check whether the pool is imported
           ansible.builtin.command: zpool list -H -o name {{ zfs_pool }}
           register: pool
@@ -187,6 +199,18 @@
           become: true
           ansible.builtin.command: zpool import -f {{ zfs_pool }}
           when: pool.rc != 0
+          changed_when: true
+
+        - name: Check ZFS atime property
+          ansible.builtin.command: zfs get -H -o value atime {{ zfs_pool }}
+          register: zfs_atime
+          changed_when: false
+          check_mode: false
+
+        - name: Disable ZFS atime updates
+          become: true
+          ansible.builtin.command: zfs set atime=off {{ zfs_pool }}
+          when: zfs_atime.stdout | trim != 'off'
           changed_when: true
 
         - name: Enable ZED
@@ -215,18 +239,6 @@
           ansible.builtin.debug:
             msg: "{{ secrets_file }} is missing, so ZFS, disk, and container update alerts will not be sent to Gotify. See README.md."
           when: not secrets.stat.exists
-
-        - name: Check the Gotify zedlet
-          ansible.builtin.stat:
-            path: /etc/zfs/zed.d/all-gotify.sh
-          register: zedlet
-
-        - name: Remove the old symlinked Gotify zedlet
-          become: true
-          ansible.builtin.file:
-            path: /etc/zfs/zed.d/all-gotify.sh
-            state: absent
-          when: secrets.stat.exists and zedlet.stat.islnk | default(false)
 
         - name: Install the Gotify zedlet
           become: true
@@ -450,6 +462,24 @@
           Unattended-Upgrade::Automatic-Reboot "true";
           Unattended-Upgrade::Automatic-Reboot-Time "{{ apt_reboot_time }}";
 
+    - name: Install the pending updates and reboot check script
+      tags: updates
+      ansible.builtin.template:
+        src: check-updates.sh.j2
+        dest: "{{ home_dir }}/.local/bin/check-updates"
+        mode: "0700"
+      diff: false
+      when: gotify_token is defined
+
+    - name: Check for pending updates or reboots every morning
+      tags: updates
+      ansible.builtin.cron:
+        name: Check pending updates and reboots
+        minute: "0"
+        hour: "7"
+        job: "{{ home_dir }}/.local/bin/check-updates 2>&1 | systemd-cat -t check-updates"
+      when: gotify_token is defined
+
     - name: Set fish as the login shell
       become: true
       ansible.builtin.user:
@@ -482,17 +512,3 @@
         line: setw -g mouse on
         create: true
         mode: "0644"
-
-    - name: Read the crontab
-      ansible.builtin.command: crontab -l
-      register: crontab
-      failed_when: false
-      changed_when: false
-      check_mode: false
-
-    - name: Remove the old deluge restart jobs
-      ansible.builtin.command:
-        cmd: crontab -
-        stdin: "{{ crontab.stdout_lines | reject('search', 'restart deluge') | join('\n') }}"
-      when: "'restart deluge' in crontab.stdout"
-      changed_when: true
