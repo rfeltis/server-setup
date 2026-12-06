@@ -462,24 +462,6 @@
           Unattended-Upgrade::Automatic-Reboot "true";
           Unattended-Upgrade::Automatic-Reboot-Time "{{ apt_reboot_time }}";
 
-    - name: Install the pending updates and reboot check script
-      tags: updates
-      ansible.builtin.template:
-        src: check-updates.sh.j2
-        dest: "{{ home_dir }}/.local/bin/check-updates"
-        mode: "0700"
-      diff: false
-      when: gotify_token is defined
-
-    - name: Check for pending updates or reboots every morning
-      tags: updates
-      ansible.builtin.cron:
-        name: Check pending updates and reboots
-        minute: "0"
-        hour: "7"
-        job: "{{ home_dir }}/.local/bin/check-updates 2>&1 | systemd-cat -t check-updates"
-      when: gotify_token is defined
-
     - name: Set fish as the login shell
       become: true
       ansible.builtin.user:
