@@ -126,6 +126,7 @@
         uris: http://deb.debian.org/debian
         suites: "{{ release }}-backports"
         components: [main, contrib, non-free, non-free-firmware]
+        signed_by: /usr/share/keyrings/debian-archive-keyring.gpg
 
     - name: Add the Docker repository
       become: true
