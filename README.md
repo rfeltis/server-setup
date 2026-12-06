@@ -35,6 +35,9 @@ Extra arguments go to `ansible-playbook`. For example, `./apply.sh --check --dif
 - Unattended upgrades for Debian, Debian security, and Docker packages. apt refreshes the package lists at 00:30 and installs upgrades at 01:00, and the server reboots at 06:00 when an update needs one. Kopia backs up every 12 hours, at 00:00 and 12:00 UTC, and the reboot time is set after the 12:00 UTC run (04:00 local in winter, 05:00 in summer). If you change Kopia's snapshot interval, check the reboot time still clears it. Change the times with `apt_update_time`, `apt_upgrade_time`, and `apt_reboot_time`.
 - fish as your login shell, linked to `fish/config.fish` in this repo
 - fzf key bindings in bash, and mouse support in tmux
+- The `test` user (uid 1001, in `users` and `docker`) for `/mnt/data/home/test`
+- An 8 GiB `/swapfile` in `/etc/fstab`
+- TCP BBR congestion control (`fq` + `bbr`) in `/etc/sysctl.d/99-bbr.conf`
 
 ## Docker and the ZFS pool
 

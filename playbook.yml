@@ -12,6 +12,7 @@
     zfs_mountpoint: /mnt/data
     # Cap ZFS ARC at 12 GiB (on a 31 GiB host) so containers stay in RAM instead of swapping.
     zfs_arc_max_bytes: 12884901888
+    swapfile_size_gb: 8
     secrets_file: /mnt/data/bootstrap/secrets.yml
     compose_projects:
       - /mnt/data
@@ -81,6 +82,11 @@
     - name: Update initramfs
       become: true
       ansible.builtin.command: update-initramfs -u
+      changed_when: true
+
+    - name: Reload sysctl
+      become: true
+      ansible.builtin.command: sysctl --system
       changed_when: true
 
     - name: Reload systemd
@@ -351,6 +357,26 @@
             groups: docker
             append: true
 
+        - name: Ensure the test group exists
+          become: true
+          ansible.builtin.group:
+            name: test
+            gid: 1001
+            state: present
+
+        - name: Ensure the test user exists for /mnt/data/home/test
+          become: true
+          ansible.builtin.user:
+            name: test
+            uid: 1001
+            group: test
+            groups:
+              - users
+              - docker
+            append: true
+            shell: /bin/bash
+            create_home: true
+
         # The nightly update runs the compose projects with root access, and the music container and the stryke SMB share
         # can write anywhere in the pool as uid 1000. Root ownership stops them from editing the compose file or adding
         # a compose.yaml or override file, and from renaming home/test to swap in another project. The docker group can
@@ -495,3 +521,69 @@
         line: setw -g mouse on
         create: true
         mode: "0644"
+
+    - name: Configure swapfile
+      tags: swap
+      block:
+        - name: Check whether /swapfile exists
+          ansible.builtin.stat:
+            path: /swapfile
+          register: swapfile_stat
+
+        - name: Create /swapfile
+          become: true
+          ansible.builtin.command: fallocate -l {{ swapfile_size_gb }}G /swapfile
+          when: not swapfile_stat.stat.exists
+          changed_when: true
+
+        - name: Set /swapfile permissions
+          become: true
+          ansible.builtin.file:
+            path: /swapfile
+            owner: root
+            group: root
+            mode: "0600"
+
+        - name: Check /swapfile format
+          become: true
+          ansible.builtin.command: blkid -o value -s TYPE /swapfile
+          register: swapfile_type
+          failed_when: false
+          changed_when: false
+          check_mode: false
+
+        - name: Format /swapfile as swap
+          become: true
+          ansible.builtin.command: mkswap /swapfile
+          when: swapfile_type.stdout | trim != 'swap'
+          changed_when: true
+
+        - name: Add /swapfile to /etc/fstab
+          become: true
+          ansible.builtin.lineinfile:
+            path: /etc/fstab
+            regexp: '^/swapfile\s+'
+            line: "/swapfile\tnone\tswap\tsw\t0\t0"
+
+        - name: Check active swap devices
+          ansible.builtin.slurp:
+            src: /proc/swaps
+          register: active_swaps
+          check_mode: false
+
+        - name: Activate /swapfile
+          become: true
+          ansible.builtin.command: swapon /swapfile
+          when: "'/swapfile' not in (active_swaps.content | b64decode)"
+          changed_when: true
+
+    - name: Enable TCP BBR congestion control
+      become: true
+      tags: network
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/99-bbr.conf
+        mode: "0644"
+        content: |
+          net.core.default_qdisc = fq
+          net.ipv4.tcp_congestion_control = bbr
+      notify: Reload sysctl
